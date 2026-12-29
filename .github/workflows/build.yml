@@ -1,0 +1,72 @@
+name: Build LOS 24.0 KernelSU-Next boot.img (caymanlm)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 unzip xz-utils zip cpio
+
+      - name: Clone LineageOS 24.0 sm7250 kernel
+        run: |
+          git clone --depth=1 -b lineage-24.0 https://github.com/LineageOS/android_kernel_lge_sm7250.git kernel
+
+      - name: Download AOSP Clang (r530567)
+        run: |
+          mkdir -p clang
+          curl -sSL https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz -o clang.tar.gz || \
+          curl -sSL https://github.com/ZyCromerZ/Clang/releases/download/19.0.0git-20240625-release/Clang-19.0.0git-20240625.tar.gz -o clang.tar.gz
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
+
+      - name: Integrate KernelSU-Next (legacy 4.19)
+        working-directory: kernel
+        run: |
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" | bash -s legacy
+
+      - name: Configure & Build Kernel Image
+        working-directory: kernel
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          MAKE_ARGS="O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+          make $MAKE_ARGS vendor/lito-perf_defconfig vendor/lge/lge-common.config vendor/lge/lge-cayman.config
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -e KPROBES \
+            -e KPROBE_EVENTS \
+            -e OVERLAY_FS \
+            -d CFI_CLANG \
+            -d LTO_CLANG
+          make $MAKE_ARGS olddefconfig
+          make -j$(nproc) $MAKE_ARGS Image
+          ls -lh out/arch/arm64/boot/Image
+
+      - name: Repack LineageOS 24.0 boot.img with KSU-Next kernel
+        run: |
+          mkdir -p repack && cd repack
+          curl -sSL -o boot.img https://mirrorbits.lineageos.org/full/caymanlm/20261229/boot.img
+          curl -sSL -o magisk.apk https://github.com/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk
+          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+          chmod +x magiskboot
+          ./magiskboot unpack boot.img
+          cp "$GITHUB_WORKSPACE/kernel/out/arch/arm64/boot/Image" kernel
+          ./magiskboot repack boot.img boot-los24-ksun.img
+          ls -lh boot-los24-ksun.img
+
+      - name: Upload boot-los24-ksun.img artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-los24-ksun-caymanlm
+          path: repack/boot-los24-ksun.img
