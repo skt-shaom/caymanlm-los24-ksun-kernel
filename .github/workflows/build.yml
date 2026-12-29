@@ -44,6 +44,8 @@ jobs:
           make $MAKE_ARGS vendor/lito-perf_defconfig vendor/lge/lge-common.config vendor/lge/lge-cayman.config
           ./scripts/config --file out/.config \
             -e KSU \
+            -e KSU_KPROBES_HOOK \
+            -d KSU_MANUAL_HOOK \
             -e KPROBES \
             -e KPROBE_EVENTS \
             -e OVERLAY_FS \
